@@ -7,6 +7,76 @@ const fileInfo = document.getElementById('fileInfo');
 const analyzeBtn = document.getElementById('analyzeBtn') || { disabled: false };
 const styleStatusIcon = document.getElementById('styleStatusIcon');
 const styleStatusText = document.getElementById('styleStatusText');
+const citationSelect = document.getElementById('citationStyleSelect');
+
+// Known citation styles and keywords for auto-detection
+const CITATION_STYLES = [
+	{ id: 'apa', label: 'APA', keywords: ['apa', 'american psychological association'] },
+	{ id: 'mla', label: 'MLA', keywords: ['mla', 'modern language association'] },
+	{ id: 'chicago', label: 'Chicago', keywords: ['chicago', 'turabian', 'chicago manual'] },
+	{ id: 'harvard', label: 'Harvard', keywords: ['harvard'] },
+	{ id: 'vancouver', label: 'Vancouver', keywords: ['vancouver'] },
+	{ id: 'ieee', label: 'IEEE', keywords: ['ieee'] },
+	{ id: 'acs', label: 'ACS', keywords: ['acs', 'american chemical society'] }
+];
+
+function populateCitationSelect() {
+	try {
+		if (!citationSelect) return;
+		// preserve first option (empty)
+		citationSelect.innerHTML = '<option value="">(not set)</option>';
+		CITATION_STYLES.forEach(s => {
+			const opt = document.createElement('option');
+			opt.value = s.id;
+			opt.textContent = s.label;
+			citationSelect.appendChild(opt);
+		});
+	} catch (e) { console.warn('populateCitationSelect failed', e); }
+}
+
+function saveCitationStyle(styleId) {
+	try {
+		chrome.storage.local.set({ citation_style: styleId });
+	} catch (e) { console.warn('saveCitationStyle failed', e); }
+}
+
+function loadSavedCitationStyle() {
+	try {
+		if (!citationSelect) return;
+		chrome.storage.local.get(['citation_style'], (items) => {
+			try {
+				const v = items && items.citation_style;
+				if (v) citationSelect.value = v;
+			} catch (e) {}
+		});
+	} catch (e) { console.warn('loadSavedCitationStyle failed', e); }
+}
+
+function detectCitationStyleFromJson(j) {
+	try {
+		if (!citationSelect) return null;
+		const text = (typeof j === 'string') ? j : JSON.stringify(j || {}).toLowerCase();
+		for (const s of CITATION_STYLES) {
+			for (const kw of s.keywords) {
+				if (text.indexOf(kw.toLowerCase()) !== -1) {
+					citationSelect.value = s.id;
+					saveCitationStyle(s.id);
+					return s.id;
+				}
+			}
+		}
+		return null;
+	} catch (e) { console.warn('detectCitationStyleFromJson failed', e); return null; }
+}
+
+// Initialize citation UI
+populateCitationSelect();
+loadSavedCitationStyle();
+if (citationSelect) {
+	citationSelect.addEventListener('change', (e) => {
+		try { saveCitationStyle(citationSelect.value); } catch (err) { console.warn(err); }
+	});
+}
 const resultDiv = document.getElementById('result');
 const loading = document.getElementById('loading');
 const applyBtn = document.getElementById('applyBtn');
@@ -98,8 +168,10 @@ chrome.storage.local.get(['style_json'], (items) => {
 		currentStyleJson = items.style_json;
 		downloadBtn.disabled = false;
 		applyBtn.disabled = false;
-		resultDiv.textContent = 'Loaded saved styling JSON.';
+		if (resultDiv) resultDiv.textContent = 'Loaded saved styling JSON.';
 		updateStyleStatus(true);
+		// attempt to auto-detect citation style from stored JSON
+		try { detectCitationStyleFromJson(currentStyleJson); } catch (e) {}
 	} else {
 		updateStyleStatus(false);
 	}
@@ -299,12 +371,25 @@ function renderRecommendations(rec) {
 			} else {
 				html.push(`<div style="font-size:12px;color:#888;margin-top:4px">Not verified</div>`);
 			}
-			html.push(`<div style="margin-top:4px">`);
-			html.push(`<a href="${links.google_scholar}" target="_blank">Google Scholar</a> | `);
-			html.push(`<a href="${links.semanticscholar}" target="_blank">Semantic Scholar</a> | `);
+			// keep source links on a single line and slightly smaller
+			html.push(`<div style="margin-top:4px;white-space:nowrap;font-size:12px">`);
+			html.push(`<a href="${links.google_scholar}" target="_blank">Google Scholar</a> &nbsp;|&nbsp; `);
+			html.push(`<a href="${links.semanticscholar}" target="_blank">Semantic Scholar</a> &nbsp;|&nbsp; `);
 			html.push(`<a href="${links.arxiv}" target="_blank">arXiv</a>`);
 			html.push(`</div>`);
-			if (note) html.push(`<div style="font-size:12px;color:#333;margin-top:6px">${note}</div>`);
+
+			// If a citation style is selected, generate a simple citation string
+			try {
+				const styleId = (typeof citationSelect !== 'undefined' && citationSelect && citationSelect.value) ? citationSelect.value : '';
+				if (styleId) {
+					const citation = formatCitation({ title, authors, year: p.year, note: p.note, doi: (p.verification && p.verification.doi) ? p.verification.doi : (p.doi || null) }, styleId);
+					if (citation) html.push(`<div style="font-size:12px;color:#333;margin-top:6px">${escapeHtml(citation)}</div>`);
+				} else {
+					if (note) html.push(`<div style="font-size:12px;color:#333;margin-top:6px">${note}</div>`);
+				}
+			} catch (e) {
+				if (note) html.push(`<div style="font-size:12px;color:#333;margin-top:6px">${note}</div>`);
+			}
 			html.push(`</div>`);
 		});
 		html.push('<hr/><div style="font-size:11px;color:#666">Note: Verification is best-effort via CrossRef; always confirm papers before citing.</div>');
@@ -322,6 +407,94 @@ function buildSearchLinks(q) {
 		semanticscholar: `https://www.semanticscholar.org/search?q=${enc}`,
 		arxiv: `https://arxiv.org/search/?query=${enc}&searchtype=all&source=header`
 	};
+}
+
+// Helpers to format simple citations from minimal metadata
+function formatAuthorsForStyle(authorsStr, styleId) {
+	if (!authorsStr) return '';
+	// authorsStr expected like: "Given Family, Given Family" or comma-separated
+	// Normalize into array of author objects {given, family}
+	const parts = authorsStr.split(',').map(s => s.trim()).filter(Boolean);
+	const authors = [];
+	// Heuristic: if original string contains ' and ' or commas, try splitting by comma groups
+	for (let i = 0; i < parts.length; i += 2) {
+		const a = parts[i];
+		const b = parts[i+1];
+		if (b) {
+			// assume "Given" then "Family"
+			authors.push({ given: a, family: b });
+		} else {
+			// single segment, try split by space
+			const seg = a.split(' ').filter(Boolean);
+			if (seg.length === 1) authors.push({ given: '', family: seg[0] });
+			else {
+				const family = seg.pop();
+				const given = seg.join(' ');
+				authors.push({ given, family });
+			}
+		}
+	}
+	// Format based on style
+	if (styleId === 'apa') {
+		// Family, F.
+		return authors.map(a => `${a.family}${a.given ? ', ' + a.given.split(' ').map(n=>n[0]).join('.') + '.' : ''}`).join(', ').replace(/, ([^,]*)$/, ' & $1');
+	}
+	if (styleId === 'mla') {
+		// Family, Given
+		return authors.map((a, idx) => idx===0 ? `${a.family}, ${a.given}` : `${a.given} ${a.family}`).join(', ');
+	}
+	if (styleId === 'ieee') {
+		// F. Last, F. Last
+		return authors.map(a => `${a.given ? a.given.split(' ').map(n=>n[0]).join('.') + '. ' : ''}${a.family}`).join(', ');
+	}
+	// default: return original string
+	return authorsStr;
+}
+
+function formatCitation(paper, styleId) {
+	const title = paper.title || '';
+	const year = paper.year || '';
+	const authors = paper.authors || '';
+	const doi = paper.doi || '';
+	const note = paper.note || '';
+
+	try {
+		if (styleId === 'apa') {
+			const a = formatAuthorsForStyle(authors, 'apa');
+			return `${a}${a? ' ' : ''}(${year || 'n.d.'}). ${title}.${doi? ' https://doi.org/' + doi : ''}`.trim();
+		}
+		if (styleId === 'mla') {
+			const a = formatAuthorsForStyle(authors, 'mla');
+			return `${a}. "${title}." ${note || ''} ${year || ''}`.trim();
+		}
+		if (styleId === 'chicago') {
+			const a = formatAuthorsForStyle(authors, 'mla');
+			return `${a}. "${title}." ${note || ''} ${year || ''}`.trim();
+		}
+		if (styleId === 'vancouver') {
+			// Vancouver: Last FM, Last FM. Title. Journal. Year; use note as journal
+			const a = (authors || '').split(',').map(s=>s.trim()).map((s)=>{
+				const seg = s.split(' '); const family = seg.pop(); const given = seg.join(' '); return `${family} ${given ? given.split(' ').map(n=>n[0]).join('') : ''}`;
+			}).join(', ');
+			return `${a}. ${title}. ${note || ''} ${year || ''}`.trim();
+		}
+		if (styleId === 'ieee') {
+			const a = formatAuthorsForStyle(authors, 'ieee');
+			return `${a}, "${title}," ${note || ''} ${year || ''}`.trim();
+		}
+		if (styleId === 'harvard') {
+			const a = formatAuthorsForStyle(authors, 'mla');
+			return `${a} (${year || 'n.d.'}) ${title}. ${note || ''}`.trim();
+		}
+		if (styleId === 'acs') {
+			const a = formatAuthorsForStyle(authors, 'ieee');
+			return `${a}. ${title}. ${note || ''} ${year || ''}`.trim();
+		}
+		// fallback simple citation
+		return `${authors ? authors + '. ' : ''}${title}. ${year || ''}`.trim();
+	} catch (e) {
+		return `${authors ? authors + '. ' : ''}${title}. ${year || ''}`.trim();
+	}
 }
 
 // Simple HTML escaper for user/model content inserted into popup innerHTML
@@ -347,7 +520,7 @@ uploadInput.addEventListener('change', async (e) => {
 	const f = e.target.files && e.target.files[0];
 	currentFile = f || null;
 	currentText = '';
-	resultDiv.textContent = 'No analysis yet.';
+	if (resultDiv) resultDiv.textContent = 'No analysis yet.';
 
 	if (!f) {
 		fileInfo.textContent = '';
@@ -377,8 +550,9 @@ uploadInput.addEventListener('change', async (e) => {
 					applyBtn.disabled = false;
 					// analyzeBtn.disabled = true;
 					fileInfo.textContent = 'Styling JSON uploaded and saved locally.';
-					resultDiv.textContent = 'Styling JSON uploaded and saved locally.';
+					if (resultDiv) resultDiv.textContent = 'Styling JSON uploaded and saved locally.';
 					updateStyleStatus(true);
+					try { detectCitationStyleFromJson(parsed); } catch (e) { console.warn(e); }
 				});
 		} catch (err) {
 			analyzeBtn.disabled = true;
@@ -492,7 +666,7 @@ async function analyzeCurrentText() {
 			return;
 		}
 		if (loading) loading.style.display = 'inline';
-		resultDiv.textContent = 'Analyzing document to infer styling...';
+		if (resultDiv) resultDiv.textContent = 'Analyzing document to infer styling...';
 
 		const key = await new Promise((res) => chrome.storage.local.get(['openai_api_key'], (it) => res(it.openai_api_key || apiKeyInput.value.trim())));
 		if (!key) {
@@ -523,7 +697,7 @@ async function analyzeCurrentText() {
 		}
 
 		if (!parsed || !parsed.rules || !Array.isArray(parsed.rules)) {
-			resultDiv.textContent = 'AI did not return a valid styling JSON.';
+			if (resultDiv) resultDiv.textContent = 'AI did not return a valid styling JSON.';
 			fileInfo.textContent = 'AI analysis failed to produce styling JSON.';
 			if (loading) loading.style.display = 'none';
 			updateStyleStatus(false);
@@ -535,20 +709,21 @@ async function analyzeCurrentText() {
 			chrome.storage.local.set({ style_json: parsed }, () => {
 				downloadBtn.disabled = false;
 				applyBtn.disabled = false;
-				resultDiv.textContent = 'Styling JSON generated and saved locally.';
+				if (resultDiv) resultDiv.textContent = 'Styling JSON generated and saved locally.';
 				fileInfo.textContent = 'Auto-analysis complete.';
 				updateStyleStatus(true);
+				try { detectCitationStyleFromJson(parsed); } catch (e) { console.warn(e); }
 			});
 		} catch (e) {
 			downloadBtn.disabled = false;
 			applyBtn.disabled = false;
-			resultDiv.textContent = 'Styling JSON generated.';
+			if (resultDiv) resultDiv.textContent = 'Styling JSON generated.';
 			fileInfo.textContent = 'Auto-analysis complete.';
 			updateStyleStatus(true);
 		}
 	} catch (err) {
 		console.warn('Analysis failed', err);
-		resultDiv.textContent = 'Analysis failed: ' + (err && err.message);
+		if (resultDiv) resultDiv.textContent = 'Analysis failed: ' + (err && err.message);
 		fileInfo.textContent = 'Analysis failed.';
 		updateStyleStatus(false);
 	} finally {
