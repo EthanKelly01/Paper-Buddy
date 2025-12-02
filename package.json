@@ -1,0 +1,11 @@
+{
+  "dependencies": {
+    "pdfjs-dist": "^5.4.449",
+    "tesseract.js": "^6.0.1"
+  }
+  ,
+  "scripts": {
+    "copy-libs": "node scripts/copy-libs.js",
+    "package-extension": "node scripts/package-extension.js"
+  }
+}

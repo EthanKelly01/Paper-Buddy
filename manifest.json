@@ -1,0 +1,33 @@
+{
+  "name": "Paper Buddy",
+  "description": "Paper Buddy — discover and verify academic papers, and apply styling to Google Docs",
+  "version": "1.0",
+  "manifest_version": 3,
+  "action": {
+    "default_popup": "hello.html",
+    "default_icon": "hello_extensions.png"
+  },
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://api.openai.com/*",
+    "https://docs.google.com/*",
+    "https://api.crossref.org/*",
+    "https://export.arxiv.org/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["libs/*", "page_extractor.js"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://docs.google.com/document/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

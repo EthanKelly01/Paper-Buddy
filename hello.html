@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Paper Buddy</title>
+    <style>
+      :root{--bg:#ffffff;--muted:#6b7280;--accent:#2563eb;--accent-2:#06b6d4;--card:#f8fafc}
+      html,body{height:100%}
+      body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; padding:12px; width:380px; background:var(--bg); color:#0f172a }
+      .container{display:flex;flex-direction:column;gap:10px}
+      header{display:flex;align-items:center;gap:10px}
+      .logo{width:40px;height:40px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:18px}
+      h1{font-size:16px;margin:0}
+      .subtitle{font-size:12px;color:var(--muted)}
+      label{display:block;margin-top:6px;font-weight:600;font-size:13px}
+      input[type=file]{width:100%}
+      input[type=text], input[type=password], textarea{width:100%;padding:8px;border:1px solid #e6eef8;border-radius:8px;font-size:13px}
+      textarea{height:120px;font-family:inherit}
+      .row{display:flex;gap:8px;align-items:center}
+      .small{font-size:12px;color:var(--muted)}
+      #result, #sourcesResult{white-space:pre-wrap;background:var(--card);padding:10px;border-radius:8px;margin-top:6px;max-height:260px;overflow:auto;border:1px solid #eef4fb}
+      button{padding:8px 12px;border-radius:8px;border:none;background:var(--accent);color:white;cursor:pointer;font-weight:600}
+      button.secondary{background:#eef2ff;color:var(--accent);border:1px solid #dbeafe}
+      .muted-btn{background:transparent;color:var(--muted);border:1px solid #f1f5f9}
+      footer{font-size:11px;color:var(--muted);margin-top:8px}
+      a.small-link{color:var(--accent);text-decoration:none}
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <div class="logo">PB</div>
+        <div>
+          <h1>Paper Buddy</h1>
+          <div class="subtitle">Find, verify and apply styling to academic documents</div>
+        </div>
+      </header>
+
+      <div>
+        <label>OpenAI API Key</label>
+        <div class="row">
+          <input id="apiKey" type="password" placeholder="sk-..." />
+          <button id="saveKey" class="secondary">Save</button>
+        </div>
+        <div class="small">Stored locally in extension storage.</div>
+      </div>
+
+      <div>
+        <label>Upload file or styling JSON</label>
+        <input id="uploadInput" type="file" />
+        <div id="fileInfo" class="small"></div>
+        <label>Preview / Extract</label>
+        <textarea id="filePreview" placeholder="File content preview" readonly></textarea>
+      </div>
+
+      <div class="row">
+        <button id="analyzeBtn" disabled>Analyze with AI</button>
+        <div id="loading" class="small" style="display:none">Working...</div>
+        <button id="applyBtn" disabled class="secondary">Apply to Google Docs</button>
+        <button id="downloadBtn" disabled class="secondary">Download JSON</button>
+      </div>
+
+      <div>
+        <label>Result</label>
+        <div id="result">No analysis yet.</div>
+      </div>
+
+      <div>
+        <label>Document Topic</label>
+        <div class="row">
+          <input id="topicOutput" type="text" readonly placeholder="No topic detected" />
+          <button id="detectTopicBtn" class="secondary">Detect Topic</button>
+        </div>
+      </div>
+
+      <div>
+        <label style="margin-top:8px">Source Recommendations (auto-run after topic detection)</label>
+        <div id="sourcesResult">No sources yet.</div>
+      </div>
+
+      <footer>
+        <div>To enable PDF and Image parsing, drop the required libraries into a <code>libs/</code> folder inside the extension directory.</div>
+        <div class="small">Need help? <a class="small-link" href="https://example.com" target="_blank">Documentation</a></div>
+      </footer>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
