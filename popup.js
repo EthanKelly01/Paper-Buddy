@@ -4,8 +4,9 @@ const apiKeyInput = document.getElementById('apiKey');
 const saveKeyBtn = document.getElementById('saveKey');
 const uploadInput = document.getElementById('uploadInput');
 const fileInfo = document.getElementById('fileInfo');
-const filePreview = document.getElementById('filePreview');
-const analyzeBtn = document.getElementById('analyzeBtn');
+const analyzeBtn = document.getElementById('analyzeBtn') || { disabled: false };
+const styleStatusIcon = document.getElementById('styleStatusIcon');
+const styleStatusText = document.getElementById('styleStatusText');
 const resultDiv = document.getElementById('result');
 const loading = document.getElementById('loading');
 const applyBtn = document.getElementById('applyBtn');
@@ -98,8 +99,21 @@ chrome.storage.local.get(['style_json'], (items) => {
 		downloadBtn.disabled = false;
 		applyBtn.disabled = false;
 		resultDiv.textContent = 'Loaded saved styling JSON.';
+		updateStyleStatus(true);
+	} else {
+		updateStyleStatus(false);
 	}
 });
+
+function updateStyleStatus(has) {
+    try {
+        if (styleStatusIcon) styleStatusIcon.textContent = has ? '✅' : '❌';
+        if (styleStatusText) {
+            styleStatusText.textContent = has ? 'Present' : 'Not present';
+            styleStatusText.style.color = has ? 'green' : 'red';
+        }
+    } catch (e) { }
+}
 
 // Load last detected topic (if any) and show it until user runs detection again
 chrome.storage.local.get(['detected_topic'], (items) => {
@@ -333,12 +347,11 @@ uploadInput.addEventListener('change', async (e) => {
 	const f = e.target.files && e.target.files[0];
 	currentFile = f || null;
 	currentText = '';
-	filePreview.value = '';
 	resultDiv.textContent = 'No analysis yet.';
 
 	if (!f) {
 		fileInfo.textContent = '';
-		analyzeBtn.disabled = true;
+		// analyzeBtn.disabled = true;
 		downloadBtn.disabled = true;
 		applyBtn.disabled = true;
 		return;
@@ -353,22 +366,24 @@ uploadInput.addEventListener('change', async (e) => {
 			const txt = await f.text();
 			const parsed = JSON.parse(txt);
 			if (!parsed || !parsed.rules || !Array.isArray(parsed.rules)) {
-				filePreview.value = txt.slice(0, 20000);
-				analyzeBtn.disabled = true;
+				// analyzeBtn.disabled = true;
+				fileInfo.textContent = 'Uploaded JSON does not match styling schema.';
 				return alert('Uploaded JSON does not match styling schema (missing top-level rules array).');
 			}
 			// Save styling JSON and enable apply/download
-			currentStyleJson = parsed;
-			chrome.storage.local.set({ style_json: parsed }, () => {
-				downloadBtn.disabled = false;
-				applyBtn.disabled = false;
-				analyzeBtn.disabled = true;
-				filePreview.value = JSON.stringify(parsed, null, 2).slice(0, 20000);
-				resultDiv.textContent = 'Styling JSON uploaded and saved locally.';
-			});
+				currentStyleJson = parsed;
+				chrome.storage.local.set({ style_json: parsed }, () => {
+					downloadBtn.disabled = false;
+					applyBtn.disabled = false;
+					// analyzeBtn.disabled = true;
+					fileInfo.textContent = 'Styling JSON uploaded and saved locally.';
+					resultDiv.textContent = 'Styling JSON uploaded and saved locally.';
+					updateStyleStatus(true);
+				});
 		} catch (err) {
-			filePreview.value = '';
 			analyzeBtn.disabled = true;
+			fileInfo.textContent = 'Failed to parse uploaded JSON.';
+			updateStyleStatus(false);
 			return alert('Failed to parse uploaded JSON: ' + err.message);
 		}
 		return;
@@ -377,39 +392,61 @@ uploadInput.addEventListener('change', async (e) => {
 	// Handle several non-JSON file types: text, CSV, PDF, image
 	if (f.type.startsWith('text') || f.name.match(/\.csv$/i)) {
 		try {
-			const txt = await f.text();
+			let txt = '';
+			if (typeof f.text === 'function') {
+				try {
+					txt = await f.text();
+				} catch (e) {
+					// some environments may fail; fall back to FileReader
+					console.warn('File.text() failed, falling back to FileReader', e);
+					txt = await new Promise((res, rej) => {
+						const r = new FileReader();
+						r.onload = () => res(r.result);
+						r.onerror = () => rej(r.error || new Error('FileReader error'));
+						r.readAsText(f);
+					});
+				}
+			} else {
+				txt = await new Promise((res, rej) => {
+					const r = new FileReader();
+					r.onload = () => res(r.result);
+					r.onerror = () => rej(r.error || new Error('FileReader error'));
+					r.readAsText(f);
+				});
+			}
 			currentText = txt;
-			filePreview.value = txt.slice(0, 20000);
 			analyzeBtn.disabled = false;
+			// Auto-run analysis to produce styling JSON
+			try { analyzeCurrentText(); } catch (e) { console.warn('Auto-analysis invocation failed', e); }
 		} catch (err) {
-			filePreview.value = '';
-			analyzeBtn.disabled = true;
-			fileInfo.textContent += ' — Error reading file';
+			console.error('Error reading uploaded text file', err);
+			// analyzeBtn.disabled = true;
+			fileInfo.textContent += ' — Error reading file: ' + (err && err.message ? err.message : String(err));
 		}
 	} else if (f.type === 'application/pdf' || f.name.match(/\.pdf$/i)) {
 		try {
 			const extracted = await extractTextFromPDF(f);
 			currentText = extracted;
-			filePreview.value = extracted.slice(0, 20000);
 			analyzeBtn.disabled = false;
+			try { analyzeCurrentText(); } catch (e) { console.warn('Auto-analysis invocation failed', e); }
 		} catch (err) {
-			filePreview.value = 'Failed to extract PDF text: ' + err.message;
-			analyzeBtn.disabled = true;
-			fileInfo.textContent += ' — PDF extraction failed';
+			console.error('PDF extraction failed', err);
+			// analyzeBtn.disabled = true;
+			fileInfo.textContent += ' — PDF extraction failed: ' + (err && err.message ? err.message : String(err));
 		}
 	} else if (f.type.startsWith('image/') || f.name.match(/\.(png|jpe?g|bmp|tiff)$/i)) {
 		try {
 			const extracted = await extractTextFromImage(f);
 			currentText = extracted;
-			filePreview.value = extracted.slice(0, 20000);
 			analyzeBtn.disabled = false;
+			try { analyzeCurrentText(); } catch (e) { console.warn('Auto-analysis invocation failed', e); }
 		} catch (err) {
-			filePreview.value = 'Failed to OCR image: ' + err.message;
-			analyzeBtn.disabled = true;
-			fileInfo.textContent += ' — OCR failed';
+			console.error('OCR failed', err);
+			// analyzeBtn.disabled = true;
+			fileInfo.textContent += ' — OCR failed: ' + (err && err.message ? err.message : String(err));
 		}
 	} else {
-		filePreview.value = 'Unsupported file type for analysis. Supported: text, CSV, PDF, PNG, JPEG, BMP, TIFF, or styling JSON.';
+		fileInfo.textContent = 'Unsupported file type for analysis. Supported: text, CSV, PDF, PNG, JPEG, BMP, TIFF, or styling JSON.';
 		analyzeBtn.disabled = true;
 	}
 });
@@ -430,10 +467,11 @@ function loadScriptOnce(path) {
 					if (mod.default) window.pdfjsLib = mod.default;
 					else window.pdfjsLib = mod;
 				}
-				return resolve();
+						// analyzeBtn.disabled = true;
 			}
 
 			// Non-module script: check if already added
+				// Auto-analysis: send `currentText` to OpenAI to generate a `style_json` object
 			if (document.querySelector(`script[src="${url}"]`)) return resolve();
 			const s = document.createElement('script');
 			s.src = url;
@@ -444,6 +482,78 @@ function loadScriptOnce(path) {
 			reject(err);
 		}
 	});
+}
+
+// Auto-analysis: send `currentText` to OpenAI to generate a `style_json` object
+async function analyzeCurrentText() {
+	try {
+		if (!currentText || !currentText.trim()) {
+			fileInfo.textContent = 'No content to analyze.';
+			return;
+		}
+		if (loading) loading.style.display = 'inline';
+		resultDiv.textContent = 'Analyzing document to infer styling...';
+
+		const key = await new Promise((res) => chrome.storage.local.get(['openai_api_key'], (it) => res(it.openai_api_key || apiKeyInput.value.trim())));
+		if (!key) {
+			if (loading) loading.style.display = 'none';
+			return alert('Set your OpenAI API key first.');
+		}
+
+		const system = `You are an assistant that inspects document text and returns a JSON object with a top-level key 'rules' (an array). Each rule must be an object {"pattern":"<JS regex>","style":"heading1|heading2|bold|italic|bullet|normal"}. Only return valid JSON. Do not include any explanatory text.`;
+		const user = `Document text (may be truncated):\n\n${currentText.slice(0, 25000)}`;
+
+		const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+			body: JSON.stringify({ model: 'gpt-3.5-turbo', messages: [ { role: 'system', content: system }, { role: 'user', content: user } ], max_tokens: 800 })
+		});
+		if (!resp.ok) {
+			const t = await resp.text();
+			throw new Error('OpenAI error: ' + resp.status + ' ' + t);
+		}
+		const j = await resp.json();
+		const txt = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+		let parsed = null;
+		try {
+			const m = txt && txt.match(/\{[\s\S]*\}/);
+			if (m) parsed = JSON.parse(m[0]);
+		} catch (e) {
+			console.warn('Auto-analysis parse failed', e, txt);
+		}
+
+		if (!parsed || !parsed.rules || !Array.isArray(parsed.rules)) {
+			resultDiv.textContent = 'AI did not return a valid styling JSON.';
+			fileInfo.textContent = 'AI analysis failed to produce styling JSON.';
+			if (loading) loading.style.display = 'none';
+			updateStyleStatus(false);
+			return;
+		}
+
+		currentStyleJson = parsed;
+		try {
+			chrome.storage.local.set({ style_json: parsed }, () => {
+				downloadBtn.disabled = false;
+				applyBtn.disabled = false;
+				resultDiv.textContent = 'Styling JSON generated and saved locally.';
+				fileInfo.textContent = 'Auto-analysis complete.';
+				updateStyleStatus(true);
+			});
+		} catch (e) {
+			downloadBtn.disabled = false;
+			applyBtn.disabled = false;
+			resultDiv.textContent = 'Styling JSON generated.';
+			fileInfo.textContent = 'Auto-analysis complete.';
+			updateStyleStatus(true);
+		}
+	} catch (err) {
+		console.warn('Analysis failed', err);
+		resultDiv.textContent = 'Analysis failed: ' + (err && err.message);
+		fileInfo.textContent = 'Analysis failed.';
+		updateStyleStatus(false);
+	} finally {
+		if (loading) loading.style.display = 'none';
+	}
 }
 
 async function extractTextFromPDF(file) {

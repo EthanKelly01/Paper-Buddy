@@ -51,12 +51,10 @@
         <label>Upload file or styling JSON</label>
         <input id="uploadInput" type="file" />
         <div id="fileInfo" class="small"></div>
-        <label>Preview / Extract</label>
-        <textarea id="filePreview" placeholder="File content preview" readonly></textarea>
+        <div class="small">Styling JSON: <span id="styleStatusIcon">❌</span> <span id="styleStatusText" style="color:red">Not present</span></div>
       </div>
 
       <div class="row">
-        <button id="analyzeBtn" disabled>Analyze with AI</button>
         <div id="loading" class="small" style="display:none">Working...</div>
         <button id="applyBtn" disabled class="secondary">Apply to Google Docs</button>
         <button id="downloadBtn" disabled class="secondary">Download JSON</button>
